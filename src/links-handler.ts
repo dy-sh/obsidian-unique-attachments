@@ -98,6 +98,12 @@ export class LinksHandler {
 
 	getFileByPath(path: string): TFile {
 		path = Utils.normalizePathForFile(path);
+
+		//fast path, scanning all the files is slow in big vaults
+		let exactFile = this.app.vault.getAbstractFileByPath(path);
+		if (exactFile instanceof TFile)
+			return exactFile;
+
 		let files = this.app.vault.getFiles();
 		let file = files.find(file => Utils.normalizePathForFile(file.path) === path);
 		return file;
@@ -336,6 +342,39 @@ export class LinksHandler {
 		}
 
 		return notes;
+	}
+
+
+	//reads every note only once, unlike calling getNotesThatHaveLinkToFile for every file
+	async getNotesByLinkedFile(onProgress?: (processed: number, total: number) => void): Promise<Map<string, string[]>> {
+		let notesByFile = new Map<string, string[]>();
+		let allNotes = this.app.vault.getMarkdownFiles();
+
+		for (let i = 0; i < allNotes.length; i++) {
+			onProgress?.(i, allNotes.length);
+
+			let notePath = allNotes[i].path;
+			let links = await this.getLinksFromNote(notePath);
+
+			//the note could be deleted or renamed in the meantime
+			if (!links)
+				continue;
+
+			for (let link of links) {
+				let linkFullPath = this.getFullPathForLink(link.link, notePath);
+				let notes = notesByFile.get(linkFullPath);
+
+				if (!notes) {
+					notes = [];
+					notesByFile.set(linkFullPath, notes);
+				}
+
+				if (!notes.contains(notePath))
+					notes.push(notePath);
+			}
+		}
+
+		return notesByFile;
 	}
 
 
