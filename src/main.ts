@@ -35,13 +35,39 @@ export default class ConsistentAttachmentsAndLinks extends Plugin {
 
 
 	async renameAllAttachments() {
-		let files = this.app.vault.getFiles();
 		let renamedCount = 0;
+		let progressNotice = new Notice("Unique attachments: checking attachments...", 0);
 
-		for (let file of files) {
-			let renamed = await this.renameAttachmentIfNeeded(file);
-			if (renamed)
-				renamedCount++;
+		try {
+			let lastUpdate = Date.now();
+			let showProgress = (message: string, processed: number, total: number) => {
+				if (Date.now() - lastUpdate < 500)
+					return;
+				lastUpdate = Date.now();
+				progressNotice.setMessage("Unique attachments: " + message + " " + processed + " / " + total);
+			};
+
+			let files = this.app.vault.getFiles().filter(file =>
+				!this.checkFilePathIsIgnored(file.path) && this.checkFileTypeIsAllowed(file.path));
+
+			//filled when the first file that needs to be renamed is found
+			let notesByFile: Map<string, string[]> = null;
+			let getNotes = async (filePath: string) => {
+				if (!notesByFile) {
+					notesByFile = await this.lh.getNotesByLinkedFile((processed, total) =>
+						showProgress("searching for links in notes", processed, total));
+				}
+				return notesByFile.get(filePath) ?? [];
+			};
+
+			for (let i = 0; i < files.length; i++) {
+				showProgress("checking attachments", i, files.length);
+				let renamed = await this.renameAttachmentIfNeeded(files[i], getNotes);
+				if (renamed)
+					renamedCount++;
+			}
+		} finally {
+			progressNotice.hide();
 		}
 
 		if (renamedCount == 0)
@@ -72,7 +98,7 @@ export default class ConsistentAttachmentsAndLinks extends Plugin {
 	}
 
 
-	async renameAttachmentIfNeeded(file: TAbstractFile): Promise<boolean> {
+	async renameAttachmentIfNeeded(file: TAbstractFile, getNotes: (filePath: string) => Promise<string[]>): Promise<boolean> {
 		let filePath = file.path;
 		if (this.checkFilePathIsIgnored(filePath) || !this.checkFileTypeIsAllowed(filePath)) {
 			return false;
@@ -85,7 +111,7 @@ export default class ConsistentAttachmentsAndLinks extends Plugin {
 			return false;
 		}
 
-		let notes = await this.lh.getNotesThatHaveLinkToFile(filePath);
+		let notes = await getNotes(filePath);
 
 		if (!notes || notes.length == 0) {
 			if (this.settings.renameOnlyLinkedAttachments) {
